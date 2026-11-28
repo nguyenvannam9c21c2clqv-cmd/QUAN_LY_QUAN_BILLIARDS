@@ -175,10 +175,16 @@
     .page-title-row p { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
     .menu-grid { padding: 18px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
     .menu-card { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); background: #1d2923; padding: 13px; border-radius: 12px; }
-    .menu-card .food-icon { width: 43px; height: 43px; font-size: 20px; flex: none; }
+    .menu-card .food-icon, .menu-photo { width: 43px; height: 43px; font-size: 20px; flex: none; }
+    .menu-photo { border-radius: 10px; object-fit: cover; }
+    .menu-card-body { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
     .menu-card .food-copy strong { font-size: 12px; }
     .menu-card .food-copy small { font-size: 10px; }
-    .menu-card .food-price { margin-left: auto; font-size: 11px; }
+    .menu-card-meta { display: grid; justify-items: end; gap: 5px; }
+    .menu-card .food-price { font-size: 11px; }
+    .menu-image-button { min-height: 25px; padding: 0 8px; color: #c1ccc3; border: 1px solid var(--line); border-radius: 7px; background: #202b24; font-size: 9px; font-weight: 600; white-space: nowrap; }
+    .menu-image-button:disabled { opacity: .6; cursor: wait; }
+    .menu-image-input { display: none; }
     .history-table { width: 100%; border-collapse: collapse; }
     .history-table th, .history-table td { padding: 13px 18px; text-align: left; font-size: 11px; border-top: 1px solid var(--line); white-space: nowrap; }
     .history-table th { color: var(--muted); font-size: 10px; font-weight: 500; }
@@ -480,6 +486,7 @@
     let refreshTimer;
     let currentUser = null;
     let accounts = [];
+    let menuImageIds = new Set();
     function showLoginMessage(message) {
       const error = document.getElementById("login-error");
       error.textContent = message;
@@ -494,6 +501,10 @@
       document.getElementById("accounts-nav").hidden = user.role !== "admin";
       document.querySelector('[data-view="history"]').hidden = user.role === "staff";
       renderApp();
+      loadMenuImages().catch(error => {
+        console.error("Không thể tải ảnh thực đơn:", error);
+        showToast("Không thể tải ảnh thực đơn.");
+      });
       if (!refreshTimer) refreshTimer = setInterval(renderApp, 30000);
     }
     async function checkAuthentication() {
@@ -511,7 +522,7 @@
     }
     async function handleLogin(event) {
       event.preventDefault();
-      const form = event.currentTarget;
+      const form = event.target;
       const submit = document.getElementById("login-submit");
       const formData = new FormData(form);
       showLoginMessage("");
@@ -657,7 +668,59 @@
       document.getElementById("activity-list").innerHTML = entries.slice(0, 4).map(item => `<div class="activity-item"><i class="activity-dot ${item.type === "orange" ? "orange" : ""}"></i><div class="activity-copy"><p>${escapeHtml(item.text)}</p><small>${relativeTime(item.at)}</small></div></div>`).join("");
     }
     function renderMenu() {
-      document.getElementById("menu-grid").innerHTML = menu.map(item => `<div class="menu-card"><div class="food-icon">${item.icon}</div><div class="food-copy"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.category)}</small></div><div class="food-price">${money(item.price)}</div></div>`).join("");
+      document.getElementById("menu-grid").innerHTML = menu.map(item => {
+        const image = menuImageIds.has(item.id)
+          ? `<img class="menu-photo" src="/api/menu-images/${encodeURIComponent(item.id)}" alt="Ảnh ${escapeHtml(item.name)}" loading="lazy">`
+          : `<div class="food-icon">${item.icon}</div>`;
+        const imageControl = currentUser?.role === "admin"
+          ? `<div class="menu-card-meta"><span class="food-price">${money(item.price)}</span><button class="menu-image-button" type="button" data-upload-menu-image="${item.id}">${menuImageIds.has(item.id) ? "Đổi ảnh" : "Tải ảnh"}</button><input class="menu-image-input" type="file" accept="image/jpeg,image/png,image/webp" data-menu-image-input="${item.id}" aria-label="Chọn ảnh ${escapeHtml(item.name)}"></div>`
+          : `<div class="menu-card-meta"><span class="food-price">${money(item.price)}</span></div>`;
+        return `<div class="menu-card">${image}<div class="menu-card-body"><div class="food-copy"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.category)}</small></div>${imageControl}</div></div>`;
+      }).join("");
+    }
+    async function loadMenuImages() {
+      const response = await fetch("/api/menu-images");
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Không thể tải danh sách ảnh thực đơn.");
+      if (!Array.isArray(result)) throw new Error("Danh sách ảnh thực đơn không hợp lệ.");
+      menuImageIds = new Set(result.filter(id => menu.some(item => item.id === id)));
+      renderMenu();
+    }
+    async function uploadMenuImage(menuId, input) {
+      const file = input.files?.[0];
+      if (!file) return;
+      const supportedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+      if (!supportedTypes.has(file.type)) {
+        showToast("Chỉ hỗ trợ ảnh JPEG, PNG hoặc WebP.");
+        input.value = "";
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        showToast("Ảnh tối đa 5 MB.");
+        input.value = "";
+        return;
+      }
+
+      const button = input.closest(".menu-card").querySelector("[data-upload-menu-image]");
+      button.disabled = true;
+      button.textContent = "Đang tải...";
+      try {
+        const response = await fetch(`/api/menu/${encodeURIComponent(menuId)}/image`, {
+          method: "POST",
+          headers: { "Content-Type": file.type },
+          body: file
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Không thể tải ảnh món ăn.");
+        menuImageIds.add(menuId);
+        renderMenu();
+        showToast("Đã cập nhật ảnh món ăn.");
+      } catch (error) {
+        console.error("Không thể tải ảnh món ăn:", error);
+        showToast(error.message);
+        button.disabled = false;
+        button.textContent = menuImageIds.has(menuId) ? "Đổi ảnh" : "Tải ảnh";
+      }
     }
     function renderHistory() {
       const tbody = document.getElementById("history-body");
@@ -706,7 +769,7 @@
         </div>
         <form id="account-form" data-account-id="${editing ? account.id : ""}">
           <div class="modal-body">
-            <div class="form-field"><label for="account-username">Tên đăng nhập</label><input id="account-username" name="username" required minlength="3" maxlength="80" pattern="[A-Za-z0-9._-]+" value="${editing ? escapeHtml(account.username) : ""}" ${editing ? "readonly" : ""}></div>
+            <div class="form-field"><label for="account-username">Tên đăng nhập</label><input id="account-username" name="username" required minlength="3" maxlength="80" pattern="[A-Za-z0-9._\\-]+" value="${editing ? escapeHtml(account.username) : ""}" ${editing ? "readonly" : ""}></div>
             <div class="form-field"><label for="account-full-name">Họ tên</label><input id="account-full-name" name="fullName" required maxlength="100" value="${editing ? escapeHtml(account.fullName) : ""}"></div>
             <div class="form-field"><label for="account-role">Vai trò</label><select id="account-role" name="role"><option value="admin" ${selectedRole === "admin" ? "selected" : ""}>Quản trị viên</option><option value="manager" ${selectedRole === "manager" ? "selected" : ""}>Quản lý</option><option value="staff" ${selectedRole === "staff" ? "selected" : ""}>Nhân viên</option></select></div>
             <div class="form-field"><label for="account-password">${editing ? "Mật khẩu mới (để trống nếu không đổi)" : "Mật khẩu (ít nhất 8 ký tự)"}</label><input id="account-password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" ${editing ? "" : "required"}></div>
@@ -718,7 +781,7 @@
     }
     async function saveAccount(event) {
       event.preventDefault();
-      const form = event.currentTarget;
+      const form = event.target;
       const formData = new FormData(form);
       const accountId = form.dataset.accountId;
       const isEditing = Boolean(accountId);
@@ -921,6 +984,8 @@
     document.addEventListener("click", event => {
       const card = event.target.closest("[data-table-id]");
       if (card) openTable(Number(card.dataset.tableId));
+      const imageButton = event.target.closest("[data-upload-menu-image]");
+      if (imageButton) imageButton.closest(".menu-card").querySelector("[data-menu-image-input]").click();
       const editButton = event.target.closest("[data-edit-account]");
       if (editButton) {
         const account = accounts.find(item => item.id === Number(editButton.dataset.editAccount));
@@ -931,6 +996,10 @@
     });
     document.addEventListener("submit", event => {
       if (event.target.id === "account-form") saveAccount(event);
+    });
+    document.addEventListener("change", event => {
+      const imageInput = event.target.closest("[data-menu-image-input]");
+      if (imageInput) uploadMenuImage(imageInput.dataset.menuImageInput, imageInput);
     });
     document.addEventListener("keydown", event => { if (event.key === "Escape") closeModal(); });
     document.getElementById("login-form").addEventListener("submit", handleLogin);

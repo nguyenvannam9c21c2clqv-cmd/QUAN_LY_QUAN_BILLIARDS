@@ -12,13 +12,19 @@ const PORT = process.env.PORT || 3000;
 const SESSION_COOKIE = "billiards_session";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const SESSION_TTL_SECONDS = Math.floor(SESSION_TTL_MS / 1000);
+const MAX_MENU_IMAGE_BYTES = 5 * 1024 * 1024;
 const isProduction = process.env.NODE_ENV === "production";
 const roles = new Set(["admin", "manager", "staff"]);
+const menuItemIds = new Set(["water", "cola", "coffee", "beer", "snack", "noodles", "peanuts", "fruit", "energy"]);
 const sessions = new Map();
 const db = openAccountDatabase();
 
 app.use(cors());
 app.use(express.json({ limit: "10kb" }));
+const parseMenuImage = express.raw({
+  type: ["image/jpeg", "image/png", "image/webp"],
+  limit: MAX_MENU_IMAGE_BYTES
+});
 
 function getCookieValue(req, name) {
   const cookies = (req.headers.cookie || "").split(";");
@@ -186,6 +192,71 @@ app.post("/api/auth/logout", (req, res) => {
   clearSessionCookie(res);
   res.status(204).end();
 });
+
+app.get("/api/menu-images", requireAuth, (_req, res) => {
+  const rows = db.prepare("SELECT menu_id AS menuId FROM menu_item_images ORDER BY menu_id").all();
+  res.json(rows.map(row => row.menuId));
+});
+
+app.get("/api/menu-images/:menuId", requireAuth, (req, res) => {
+  if (!menuItemIds.has(req.params.menuId)) return res.status(404).end();
+  const image = db.prepare(`
+    SELECT content_type AS contentType, image_data AS imageData
+    FROM menu_item_images
+    WHERE menu_id = ?
+  `).get(req.params.menuId);
+  if (!image) return res.status(404).end();
+
+  res.setHeader("Cache-Control", "private, no-store");
+  res.type(image.contentType).send(Buffer.from(image.imageData));
+});
+
+app.post(
+  "/api/menu/:menuId/image",
+  requireAuth,
+  requireRole("admin"),
+  (req, res, next) => {
+    if (!menuItemIds.has(req.params.menuId)) return res.status(404).json({ error: "Không tìm thấy món trong thực đơn." });
+    const contentType = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (!["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+      return res.status(415).json({ error: "Chỉ hỗ trợ ảnh JPEG, PNG hoặc WebP." });
+    }
+    next();
+  },
+  parseMenuImage,
+  (req, res, next) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      return res.status(400).json({ error: "Vui lòng chọn một ảnh hợp lệ." });
+    }
+
+    const image = req.body;
+    const contentType = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    const isJpeg = image.length >= 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
+    const isPng = image.length >= 8 && image.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const isWebp = image.length >= 12 && image.toString("ascii", 0, 4) === "RIFF" && image.toString("ascii", 8, 12) === "WEBP";
+    const matchesType = (contentType === "image/jpeg" && isJpeg) ||
+      (contentType === "image/png" && isPng) ||
+      (contentType === "image/webp" && isWebp);
+    if (!matchesType) return res.status(415).json({ error: "Nội dung ảnh không đúng định dạng đã chọn." });
+
+    next();
+  },
+  (req, res, next) => {
+    try {
+      db.prepare(`
+        INSERT INTO menu_item_images (menu_id, content_type, image_data)
+        VALUES (?, ?, ?)
+        ON CONFLICT(menu_id) DO UPDATE SET
+          content_type = excluded.content_type,
+          image_data = excluded.image_data,
+          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      `).run(req.params.menuId, req.headers["content-type"].split(";")[0].trim().toLowerCase(), req.body);
+      res.status(201).json({ menuId: req.params.menuId });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 app.get("/api/accounts", requireAuth, requireRole("admin"), asyncRoute(async (_req, res) => {
   const rows = db.prepare(`
@@ -363,6 +434,9 @@ app.get("/api/ban", requireAuth, (_req, res) => {
 app.use((error, _req, res, _next) => {
   console.error("Lỗi xử lý yêu cầu:", error);
   if (res.headersSent) return;
+  if (error.type === "entity.too.large") {
+    return res.status(413).json({ error: "Ảnh tối đa 5 MB." });
+  }
   res.status(500).json({ error: "Có lỗi máy chủ. Hãy kiểm tra nhật ký server." });
 });
 

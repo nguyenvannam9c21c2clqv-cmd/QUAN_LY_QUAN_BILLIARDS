@@ -30,3 +30,4 @@ tepTaiLen/*
 
 # Du lieu tai khoan SQLite cuc bo
 /data/*.sqlite*
+/data/*.sqlite-*

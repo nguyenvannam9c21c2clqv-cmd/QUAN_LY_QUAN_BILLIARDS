@@ -8,7 +8,8 @@ Hệ thống được xây dựng nhằm hỗ trợ chủ quán và nhân viên 
 
  Chức năng  Nội dung 
 
- Quản lý tài khoản  Đăng nhập, đăng xuất và phân quyền người dùng 
+ Quản lý tài khoản  Đăng nhập, đăng xuất và phân quyền người dùng
+ Hình ảnh thực đơn  Quản trị viên tải ảnh món ăn lên từ máy
  Quản lý bàn Billiards  Thêm, sửa, xóa và theo dõi trạng thái bàn 
  Quản lý khách hàng  Lưu trữ và cập nhật thông tin khách hàng 
  Quản lý nhân viên  Quản lý thông tin và tài khoản nhân viên 
@@ -34,7 +35,7 @@ Hệ thống hỗ trợ phân quyền theo vai trò để đảm bảo mỗi ng�
 - JavaScript: Xử lý các chức năng tương tác.
 - Node.js: Môi trường chạy JavaScript phía máy chủ.
 - Express.js: Framework xây dựng ứng dụng backend và API.
-- SQLite tích hợp trong Node.js: lưu trữ tài khoản nhân viên cục bộ.
+- SQLite tích hợp trong Node.js: lưu tài khoản nhân viên và ảnh thực đơn cục bộ.
 - Git và GitHub: Quản lý và lưu trữ mã nguồn dự án.
 
  Yêu cầu hệ thống
@@ -105,6 +106,8 @@ http://localhost:3000
 Cổng truy cập có thể thay đổi bằng `PORT` trong file `.env`.
 
 Sau khi đăng nhập bằng tài khoản quản trị viên, mở **Quản lý tài khoản** để tạo, sửa, khóa hoặc xóa tài khoản nhân viên. Vai trò gồm `admin`, `manager` và `staff`; chỉ `admin` được quản lý tài khoản. Không thể tự khóa/xóa tài khoản đang đăng nhập hoặc xóa quản trị viên đang hoạt động cuối cùng.
+
+Để thêm ảnh cho món, mở **Thực đơn** khi đăng nhập bằng tài khoản quản trị, bấm **Tải ảnh** trên món cần cập nhật rồi chọn ảnh JPEG, PNG hoặc WebP (tối đa 5 MB). Chọn **Đổi ảnh** để thay ảnh đã tải lên. Ảnh được lưu trong SQLite tại `data/accounts.sqlite` và chỉ người dùng đã đăng nhập mới xem được.
 
  Kiểm thử
 
